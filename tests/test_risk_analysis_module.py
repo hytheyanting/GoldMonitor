@@ -244,6 +244,7 @@ def test_risk_model_client_fetches_models_and_builds_chat_payload():
     assert payload["max_tokens"] == 900
     assert payload["thinking"] == {"type": "enabled"}
     assert fake_requests.post_calls[0]["args"][0] == "https://api.deepseek.com/chat/completions"
+    assert fake_requests.post_calls[0]["kwargs"]["timeout"] == (20, None)
 
 
 def test_risk_model_test_checks_chat_completion_not_only_model_list():
@@ -279,6 +280,8 @@ def test_risk_model_test_checks_chat_completion_not_only_model_list():
     assert "模型生成接口连接失败" in diagnostic["message"]
     assert fake_requests.get_calls
     assert fake_requests.post_calls
+    assert fake_requests.get_calls[0]["kwargs"]["timeout"] == 4
+    assert fake_requests.post_calls[0]["kwargs"]["timeout"] == 20
 
 
 def test_risk_error_diagnostic_explains_model_connection_recovery():

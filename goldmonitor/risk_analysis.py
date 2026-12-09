@@ -931,7 +931,7 @@ class RiskModelClient:
                 chat_completions_url(base_url),
                 headers=headers,
                 json=payload,
-                timeout=self.assistant_timeout,
+                timeout=(self.assistant_timeout, None),
                 proxies=self.proxies,
             )
             if response.status_code in (401, 403):

@@ -104,15 +104,25 @@ def fetch_gold_news(
     proxies,
 ):
     items = []
-    gdelt_response = request_get(gdelt_url, timeout=timeout, proxies=proxies)
-    gdelt_response.raise_for_status()
-    items.extend(parse_gdelt(gdelt_response.json()))
+    gdelt_error = None
+    source_succeeded = False
+    try:
+        gdelt_response = request_get(gdelt_url, timeout=timeout, proxies=proxies)
+        gdelt_response.raise_for_status()
+        items.extend(parse_gdelt(gdelt_response.json()))
+        source_succeeded = True
+    except Exception as exc:
+        gdelt_error = exc
 
     for source in rss_sources:
         try:
             response = request_get(source["url"], timeout=timeout, proxies=proxies)
             response.raise_for_status()
-            items.extend(parse_rss(response.text, source["name"], source["kind"]))
+            items.extend(parse_rss(response.content, source["name"], source["kind"]))
+            source_succeeded = True
         except Exception:
             continue
+
+    if not source_succeeded and gdelt_error is not None:
+        raise gdelt_error
     return normalize(items)

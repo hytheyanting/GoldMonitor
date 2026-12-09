@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def test_default_registry_exposes_expected_sources_and_dynamic_fetchers():
     from goldmonitor.market_clients import build_default_registry
@@ -40,13 +42,25 @@ def test_http_result_records_source_health():
     assert health == [(('测试源', 'gold', True, '', 12.0), {})]
 
 
-def test_news_fetch_keeps_successful_feeds_when_one_feed_fails():
+@pytest.mark.parametrize(
+    ("gdelt_fails", "rss_fails", "expected_titles"),
+    [
+        (False, False, ["GDELT", "Fed rate decision"]),
+        (True, False, ["Fed rate decision"]),
+        (True, True, None),
+    ],
+)
+def test_news_fetch_keeps_successful_feeds_when_one_feed_fails(
+    gdelt_fails, rss_fails, expected_titles,
+):
     from goldmonitor.market_clients import fetch_gold_news
+    from goldmonitor.news import parse_rss_items
 
     class Response:
-        def __init__(self, payload=None, text="", failed=False):
+        def __init__(self, payload=None, content=b"", failed=False):
             self.payload = payload
-            self.text = text
+            self.content = content
+            self.text = content.decode("iso-8859-1")
             self.failed = failed
 
         def raise_for_status(self):
@@ -58,21 +72,41 @@ def test_news_fetch_keeps_successful_feeds_when_one_feed_fails():
 
     responses = {
         "gdelt": Response(payload={"articles": []}),
-        "good": Response(text="<rss />"),
+        "good": Response(
+            content=(
+                b"\xef\xbb\xbf<?xml version='1.0' encoding='UTF-8'?>"
+                b"<rss><channel><item><title>Fed rate decision</title>"
+                b"<link>https://example.test/decision</link></item></channel></rss>"
+            ),
+            failed=rss_fails,
+        ),
         "bad": Response(failed=True),
     }
-    items = fetch_gold_news(
-        request_get=lambda url, **kwargs: responses[url],
+    attempted = []
+
+    def request_get(url, **kwargs):
+        attempted.append(url)
+        if url == "gdelt" and gdelt_fails:
+            raise TimeoutError("GDELT timeout")
+        return responses[url]
+
+    options = dict(
+        request_get=request_get,
         gdelt_url="gdelt",
         rss_sources=[
             {"url": "good", "name": "正常源", "kind": "market"},
             {"url": "bad", "name": "异常源", "kind": "market"},
         ],
         parse_gdelt=lambda payload: [{"title": "GDELT"}],
-        parse_rss=lambda text, name, kind: [{"title": name}],
+        parse_rss=parse_rss_items,
         normalize=lambda values: values,
         timeout=4,
         proxies={},
     )
 
-    assert [item["title"] for item in items] == ["GDELT", "正常源"]
+    if expected_titles is None:
+        with pytest.raises(TimeoutError, match="GDELT timeout"):
+            fetch_gold_news(**options)
+    else:
+        assert [item["title"] for item in fetch_gold_news(**options)] == expected_titles
+    assert attempted == ["gdelt", "good", "bad"]
