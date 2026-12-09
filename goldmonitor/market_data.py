@@ -646,8 +646,7 @@ def build_market_quality(fetch_status=None, source_health=None, comparison=None,
     source_summary = source_health.get("summary") if isinstance(source_health.get("summary"), dict) else {}
 
     failed_sources = int(source_summary.get("failed") or 0)
-    cached_sources = int(source_summary.get("cached") or 0)
-    uses_cache = bool(fetch_status.get("gold_cached") or fetch_status.get("forex_cached") or cached_sources)
+    uses_cache = bool(fetch_status.get("gold_cached") or fetch_status.get("forex_cached"))
     has_anomaly = comparison.get("status") == "anomaly"
     degraded = bool(fetch_status.get("degraded") or fetch_status.get("ok") is False or failed_sources)
 

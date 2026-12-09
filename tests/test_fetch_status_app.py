@@ -116,3 +116,26 @@ def test_risk_analysis_context_includes_market_quality(monkeypatch):
 
     assert context["market_quality"]["level"] == "stale"
     assert snapshot["market_quality"]["level"] == "stale"
+
+
+def test_recovered_quotes_ignore_previous_cache_activity_in_risk_analysis(monkeypatch):
+    monkeypatch.setattr(app, "price_usd", 2350.0)
+    monkeypatch.setattr(app, "price_rmb", 544.0)
+    monkeypatch.setattr(app, "usdcny_rate", 7.2)
+    monkeypatch.setattr(app, "last_fetch_ok", True)
+    monkeypatch.setattr(app, "last_fetch_error", "")
+    monkeypatch.setattr(app, "gold_price_cached", False)
+    monkeypatch.setattr(app, "usdcny_rate_cached", False)
+    monkeypatch.setattr(app, "source_health", {
+        "缓存金价": {"name": "缓存金价", "category": "gold", "ok": True, "cached": True},
+        "缓存汇率": {"name": "缓存汇率", "category": "forex", "ok": True, "cached": True},
+    })
+    monkeypatch.setattr(app, "source_comparison_state", {"status": "insufficient", "summary": {}})
+
+    state = app.get_source_health_state()
+    snapshot = app.build_risk_analysis_snapshot(app.build_risk_analysis_context())
+
+    assert state["summary"]["cached"] == 2
+    assert state["quality"]["components"]["uses_cache"] is False
+    assert snapshot["market_quality"]["label"] == "数据可信"
+    assert snapshot["evidence_summary"]["quality_score"] == 100
