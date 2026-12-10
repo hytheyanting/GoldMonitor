@@ -12,6 +12,7 @@ const CHART_PERIODS = {
   '7d': { label: '7日走势', minutes: 10080, limit: 2100 },
   '30d': { label: '30日走势', minutes: 43200, limit: 1500 },
   '90d': { label: '90日走势', minutes: 129600, limit: 2160 },
+  '1y': { label: '一年走势', minutes: 525600, limit: 366 },
   '5min': { label: '5分钟波动', minutes: null, limit: 96, kline: true },
 };
 
@@ -43,7 +44,7 @@ function requestChartHistory(period) {
 }
 
 function longChartPeriod() {
-  return ['7d', '30d', '90d'].includes(chartPeriod);
+  return ['7d', '30d', '90d', '1y'].includes(chartPeriod);
 }
 
 function chartResolutionDate(date) {
@@ -66,6 +67,7 @@ function chartHistoryLabel(item) {
   if (!raw) return '--';
   const date = chartResolutionDate(new Date(raw));
   if (!Number.isNaN(date.getTime())) {
+    if (chartPeriod === '1y') return date.toLocaleDateString('zh-CN');
     const hhmm = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
     if (longChartPeriod()) {
       return (date.getMonth() + 1) + '/' + date.getDate() + ' ' + hhmm;
@@ -142,6 +144,7 @@ function chartEventLabel(event) {
   const raw = event.timestamp || event.time || '';
   const date = chartResolutionDate(new Date(raw));
   if (!Number.isNaN(date.getTime())) {
+    if (chartPeriod === '1y') return date.toLocaleDateString('zh-CN');
     if (longChartPeriod()) {
       const hhmm = date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
       return (date.getMonth() + 1) + '/' + date.getDate() + ' ' + hhmm;
@@ -219,6 +222,7 @@ function switchChartPeriod(period) {
   document.querySelectorAll('.chart-tg').forEach(b => b.classList.remove('active'));
   const active = document.querySelector(`.chart-tg[data-period="${period}"]`);
   if (active) active.classList.add('active');
+  if (period === '1y' && currentMode !== 'usd') switchMode('usd');
   updateChartTitle();
   requestChartHistory(period);
   switchChartData();
@@ -227,6 +231,14 @@ function switchChartPeriod(period) {
 function switchChartData() {
   if (!chart) return;
   const isUsd = currentMode === 'usd';
+  const backfillNote = document.getElementById('chartBackfillNote');
+  if (backfillNote) {
+    const backfill = chartHistoryState.period === chartPeriod ? chartHistoryState.backfill : null;
+    backfillNote.hidden = !backfill || !backfill.count;
+    backfillNote.textContent = !backfillNote.hidden
+      ? (isUsd ? '缺失时段由 ' + backfill.source + ' 历史报价补录' : '补录时段仅有美元现货报价，可切换至美元查看')
+      : '';
+  }
   let labels, prices;
 
   if (chartPeriod === '5min') {
@@ -289,6 +301,7 @@ function applyMarketInitialState(data) {
 }
 
 function registerMarketDashboardSocketHandlers(socketClient) {
+  socketClient.on('price_history_backfill_updated', () => requestChartHistory(chartPeriod));
   socketClient.on('price_update', data => {
     latestData = data;
     applyMarketObservationState(data);

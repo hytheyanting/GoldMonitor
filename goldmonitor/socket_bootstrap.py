@@ -476,8 +476,7 @@ def register_socket_handlers(application):
         socketio,
         price_history_export_limit=application.PRICE_HISTORY_EXPORT_LIMIT,
         build_price_history_state=(
-            lambda minutes=None, limit=600:
-            application.build_price_history_state(minutes=minutes, limit=limit)
+            lambda **kwargs: application.build_price_history_state(**kwargs)
         ),
         normalize_timeline_request=(
             lambda data=None: application.normalize_event_timeline_request(data)

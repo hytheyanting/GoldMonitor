@@ -97,6 +97,7 @@
               <button class="chart-tg" data-period="7d" onclick="switchChartPeriod('7d')">7日</button>
               <button class="chart-tg" data-period="30d" onclick="switchChartPeriod('30d')">30日</button>
               <button class="chart-tg" data-period="90d" onclick="switchChartPeriod('90d')">90日</button>
+              <button class="chart-tg" data-period="1y" onclick="switchChartPeriod('1y')">一年</button>
               <button class="chart-tg" data-period="5min" onclick="switchChartPeriod('5min')">5分钟波动</button>
             </div>
           </div>
@@ -104,6 +105,7 @@
             <canvas id="priceChart"></canvas>
             <div id="chartEmptyState" class="chart-empty-state" hidden></div>
           </div>
+          <small id="chartBackfillNote" class="chart-backfill-note" hidden></small>
         </div>
       </div>
 

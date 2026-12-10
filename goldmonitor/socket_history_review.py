@@ -39,7 +39,8 @@ def register_history_review_handlers(
                 )
             except (TypeError, ValueError):
                 limit = 600
-        state = build_price_history_state(minutes=minutes, limit=limit)
+        options = {"chart": True} if scope == "chart" else {}
+        state = build_price_history_state(minutes=minutes, limit=limit, **options)
         state["period"] = period
         state["scope"] = scope
         emit("price_history_updated", state)

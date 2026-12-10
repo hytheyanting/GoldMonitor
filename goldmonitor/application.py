@@ -80,6 +80,7 @@ from goldmonitor.platform import platform_capabilities as build_platform_capabil
 from goldmonitor.platform import runtime_platform as detect_runtime_platform
 from goldmonitor.price_history import PriceHistoryStore
 from goldmonitor import price_history as price_history_core
+from goldmonitor import price_history_backfill as price_history_backfill_core
 
 # PyInstaller 打包后路径适配
 if getattr(sys, "frozen", False):
@@ -218,6 +219,7 @@ PRICE_HISTORY_HEALTH_CHECK_INTERVAL = 6 * 60 * 60
 BACKGROUND_TASK_FAILURE_ALERT_THRESHOLD = 3
 BACKGROUND_TASK_SCHEDULE_DELAY_GRACE_SECONDS = 60
 BACKGROUND_TASK_NAMES = frozenset({
+    "price_history_backfill",
     "news",
     "daily_digest",
     "notification_retry",
@@ -3746,10 +3748,11 @@ def alert_level_label(alert_type):
     return _get_history_review_runtime().alert_level_label(alert_type)
 
 
-def build_price_history_state(minutes=None, limit=600):
+def build_price_history_state(minutes=None, limit=600, *, chart=False):
     return _get_history_review_runtime().build_price_history_state(
         minutes=minutes,
         limit=limit,
+        chart=chart,
     )
 
 
@@ -4784,6 +4787,27 @@ def _news_task_result(result):
     }
 
 
+def refresh_chart_backfill():
+    now = datetime.now()
+    store = _price_history_store()
+    saved = 0
+    for period in price_history_backfill_core.PERIODS:
+        try:
+            source, rows = price_history_backfill_core.download_history(period, now)
+            with runtime.price_history_maintenance_lock:
+                saved += store.save_backfill(period, rows, source=source)
+        except (requests.RequestException, ValueError, OSError, sqlite3.Error) as exc:
+            logging.warning("黄金历史行情补录失败（%s）: %s", period, exc)
+
+    if saved:
+        socketio.emit("price_history_backfill_updated")
+    return {
+        "state": "ok" if saved else "idle",
+        "result": "completed" if saved else "waiting",
+        "message": f"历史金价已同步，共 {saved} 个报价" if saved else "历史金价暂未同步，将自动重试",
+    }
+
+
 def _notification_retry_task_result(result):
     payload = result if isinstance(result, dict) else {}
     status = str(payload.get("status") or "completed")
@@ -4921,6 +4945,13 @@ def _get_task_scheduler_runtime():
                 PRICE_HISTORY_HEALTH_CHECK_INTERVAL,
                 lambda: diagnose_price_history_maintenance(),
                 result_handler=_price_history_health_task_result,
+            )
+            scheduler.register(
+                "price_history_backfill",
+                "历史金价补录",
+                30 * 60,
+                refresh_chart_backfill,
+                result_handler=lambda result: result,
             )
             runtime.task_scheduler_runtime_instance = scheduler
     return runtime.task_scheduler_runtime_instance

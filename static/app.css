@@ -792,6 +792,7 @@
   .chart-wrapper { position:relative; flex:1; min-height:0; height:auto; }
   .chart-empty-state { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; padding:0 24px; color:var(--text-dim); font-size:0.82rem; line-height:1.45; text-align:center; pointer-events:none; background:rgba(13,13,24,0.42); }
   .chart-empty-state[hidden] { display:none; }
+  .chart-backfill-note { color:var(--text-dim); font-size:0.72rem; margin-top:4px; }
   canvas { width:100% !important; }
 
   /* ====== 右侧面板 ====== */

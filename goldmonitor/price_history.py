@@ -19,6 +19,8 @@ from goldmonitor.price_history_maintenance import (
 
 
 PRICE_HISTORY_DB_SCHEMA_VERSION = 2
+
+
 def history_number(value):
     if value in (None, ""):
         return None
@@ -325,6 +327,15 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
         conn = sqlite3.connect(path, timeout=5)
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS price_history_backfill (
+                period TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                usd REAL NOT NULL,
+                source TEXT NOT NULL,
+                PRIMARY KEY(period, timestamp)
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS price_history (
                 timestamp TEXT PRIMARY KEY,
                 time TEXT NOT NULL,
@@ -406,6 +417,57 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
     def load_from_db(self):
         items, _migration_completed = self._load_from_db_state()
         return items
+
+    def save_backfill(self, period, rows, *, source):
+        if period not in {"5m", "1d"}:
+            raise ValueError("不支持的历史补录周期")
+        normalized = []
+        for timestamp, price in rows:
+            stamp = parse_iso_datetime(timestamp)
+            usd = history_number(price)
+            if stamp and usd is not None and usd > 0:
+                normalized.append((period, stamp.isoformat(timespec="seconds"), usd, source))
+        if not normalized:
+            return 0
+        with closing(self.connect_db()) as conn, conn:
+            conn.executemany("""
+                INSERT INTO price_history_backfill(period, timestamp, usd, source) VALUES (?, ?, ?, ?)
+                ON CONFLICT(period, timestamp) DO UPDATE SET usd = excluded.usd
+                WHERE price_history_backfill.source = excluded.source
+            """, normalized)
+        return len(normalized)
+
+    def merge_chart_backfill(self, items, minutes, resolution_seconds, limit, now):
+        cutoff = now - timedelta(minutes=minutes)
+        daily = resolution_seconds >= 86400
+        if daily:
+            cutoff = cutoff.replace(hour=0, minute=0, second=0, microsecond=0)
+        bucket_seconds = max(300, resolution_seconds)
+        native_buckets = {self._bucket_timestamp(item["timestamp"], bucket_seconds) for item in items}
+        native_times = {item["timestamp"] for item in items}
+        with closing(self.connect_db()) as conn:
+            rows = conn.execute("""
+                SELECT timestamp, usd, source FROM price_history_backfill
+                WHERE period = ? AND timestamp >= ? AND timestamp <= ?
+                ORDER BY timestamp
+            """, ("1d" if daily else "5m", cutoff.isoformat(timespec="seconds"),
+                  now.isoformat(timespec="seconds"))).fetchall()
+
+        imported = {}
+        for timestamp, usd, source in rows:
+            # The provider's timestamp is the end of the five-minute bar.
+            bar_start = parse_iso_datetime(timestamp) - timedelta(seconds=1) if not daily else None
+            bucket = timestamp if daily else self._bucket_timestamp(bar_start.isoformat(), bucket_seconds)
+            if bucket in native_buckets or timestamp in native_times:
+                continue
+            chart_time = bucket if resolution_seconds >= 300 else timestamp
+            imported[bucket] = {
+                "timestamp": chart_time, "time": chart_time[11:19],
+                "usd": usd, "rmb": None, "rate": None, "backfilled": True,
+                "source": source,
+            }
+
+        return sorted([*items, *imported.values()], key=lambda item: item["timestamp"])[-limit:]
 
     def query_resolution(self, minutes=None, limit=600):
         if not minutes:
@@ -603,10 +665,20 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
             return None
         return round(number, 4)
 
-    def build_state(self, archive, minutes=None, limit=600, build_events=None, format_number=None):
+    def build_state(
+        self, archive, minutes=None, limit=600, build_events=None, format_number=None,
+        *, chart=False, now=None,
+    ):
         items = self.filter_archive(archive, minutes, limit)
         format_number = format_number or self._format_number
         resolution = self.query_resolution(minutes=minutes, limit=limit)
+        if chart and minutes and minutes > 0 and os.path.exists(self.db_path()):
+            try:
+                items = self.merge_chart_backfill(
+                    items, minutes, resolution["interval_seconds"], limit, now or datetime.now()
+                )
+            except (OSError, sqlite3.Error) as exc:
+                self.logger.warning("补录行情数据库查询失败: %s", exc)
 
         def series_stats(field):
             values = [item.get(field) for item in items if item.get(field) is not None]
@@ -625,7 +697,7 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
                 "change_pct": format_number(change / start * 100 if start else 0),
             }
 
-        return {
+        state = {
             "items": items,
             "stats": {
                 "usd": series_stats("usd"),
@@ -638,6 +710,13 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
             "events": build_events(items) if callable(build_events) else [],
             "updated_at": datetime.now().isoformat(timespec="seconds"),
         }
+        if chart:
+            backfilled = [item for item in items if item.get("backfilled")]
+            state["backfill"] = {
+                "count": len(backfilled),
+                "source": "、".join(sorted({item["source"] for item in backfilled})),
+            }
+        return state
 
     def build_csv(self, archive, minutes=None):
         items = self.filter_archive(archive, minutes, self.export_limit)

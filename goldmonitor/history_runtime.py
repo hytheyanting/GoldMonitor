@@ -345,15 +345,17 @@ class HistoryReviewRuntime:
     def alert_level_label(alert_type):
         return event_timeline_core.alert_level_label(alert_type)
 
-    def build_price_history_state(self, minutes=None, limit=600):
+    def build_price_history_state(self, minutes=None, limit=600, *, chart=False):
         with self.state.lock:
             items = list(self.state.price_archive)
+        options = {"chart": True} if chart else {}
         return self.price_store().build_state(
             items,
             minutes=minutes,
             limit=limit,
             build_events=self.build_price_event_state,
             format_number=self.format_number,
+            **options,
         )
 
     def build_price_history_csv(self, minutes=None):
