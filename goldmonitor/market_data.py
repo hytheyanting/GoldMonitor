@@ -13,6 +13,7 @@ from goldmonitor.market_observation import gold_market_is_open
 
 SOURCE_METRICS_SCHEMA_VERSION = 1
 DEFAULT_SOURCE_METRICS_WINDOW = 50
+TROY_OUNCE_GRAMS = 31.1035
 
 
 def parse_iso_datetime(value):

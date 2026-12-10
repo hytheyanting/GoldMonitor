@@ -115,7 +115,7 @@ EASTMONEY_GOLD_URL = (
     "https://push2.eastmoney.com/api/qt/stock/get"
     "?secid=122.XAU&fields=f43,f44,f45,f46,f59&ut=fa5fd1943c7b386f172d6893dbfba10b"
 )
-OZ_TO_GRAM = 31.1035
+OZ_TO_GRAM = market_data_core.TROY_OUNCE_GRAMS
 REQ_PROXY = {"http": None, "https": None}
 REQUEST_TIMEOUT = 4
 APP_NAME = "金价监控"
@@ -4791,6 +4791,7 @@ def refresh_chart_backfill():
     now = datetime.now()
     store = _price_history_store()
     saved = 0
+    rates_saved = 0
     for period in price_history_backfill_core.PERIODS:
         try:
             source, rows = price_history_backfill_core.download_history(period, now)
@@ -4799,12 +4800,21 @@ def refresh_chart_backfill():
         except (requests.RequestException, ValueError, OSError, sqlite3.Error) as exc:
             logging.warning("黄金历史行情补录失败（%s）: %s", period, exc)
 
-    if saved:
+    try:
+        rates = price_history_backfill_core.download_fx_history(now)
+        with runtime.price_history_maintenance_lock:
+            rates_saved = store.save_backfill_fx(rates)
+    except (requests.RequestException, ValueError, OSError, sqlite3.Error) as exc:
+        logging.warning("历史美元兑人民币汇率补录失败: %s", exc)
+
+    if saved or rates_saved:
         socketio.emit("price_history_backfill_updated")
+    completed = bool(saved or rates_saved)
     return {
-        "state": "ok" if saved else "idle",
-        "result": "completed" if saved else "waiting",
-        "message": f"历史金价已同步，共 {saved} 个报价" if saved else "历史金价暂未同步，将自动重试",
+        "state": "ok" if completed else "idle",
+        "result": "completed" if completed else "waiting",
+        "message": (f"已同步 {saved} 个历史金价和 {rates_saved} 个日汇率"
+                    if completed else "历史金价暂未同步，将自动重试"),
     }
 
 

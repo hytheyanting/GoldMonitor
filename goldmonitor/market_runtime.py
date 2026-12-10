@@ -544,7 +544,7 @@ class MarketRuntime:
         process_quality_alert=None,
         build_quality_alert_status=None,
         now_factory=datetime.now,
-        ounce_to_gram=31.1035,
+        ounce_to_gram=market_data_core.TROY_OUNCE_GRAMS,
     ):
         self.state_getter = state_getter
         self.state_committer = state_committer

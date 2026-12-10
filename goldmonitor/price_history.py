@@ -10,6 +10,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 
 from goldmonitor.data_contracts import unwrap_item_payload, wrap_item_payload
+from goldmonitor.market_data import TROY_OUNCE_GRAMS
 from goldmonitor.time_utils import to_local_naive
 from goldmonitor.price_history_maintenance import (
     PRICE_HISTORY_JSON_MIGRATION_METADATA_KEY,
@@ -336,6 +337,13 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
             )
         """)
         conn.execute("""
+            CREATE TABLE IF NOT EXISTS price_history_backfill_fx (
+                trade_date TEXT PRIMARY KEY,
+                rate REAL NOT NULL,
+                source TEXT NOT NULL
+            )
+        """)
+        conn.execute("""
             CREATE TABLE IF NOT EXISTS price_history (
                 timestamp TEXT PRIMARY KEY,
                 time TEXT NOT NULL,
@@ -437,6 +445,17 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
             """, normalized)
         return len(normalized)
 
+    def save_backfill_fx(self, rows):
+        if not rows:
+            return 0
+        with closing(self.connect_db()) as conn, conn:
+            conn.executemany("""
+                INSERT INTO price_history_backfill_fx(trade_date, rate, source) VALUES (?, ?, ?)
+                ON CONFLICT(trade_date) DO UPDATE SET rate = excluded.rate
+                WHERE price_history_backfill_fx.source = excluded.source
+            """, rows)
+        return len(rows)
+
     def merge_chart_backfill(self, items, minutes, resolution_seconds, limit, now):
         cutoff = now - timedelta(minutes=minutes)
         daily = resolution_seconds >= 86400
@@ -447,14 +466,17 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
         native_times = {item["timestamp"] for item in items}
         with closing(self.connect_db()) as conn:
             rows = conn.execute("""
-                SELECT timestamp, usd, source FROM price_history_backfill
-                WHERE period = ? AND timestamp >= ? AND timestamp <= ?
-                ORDER BY timestamp
+                SELECT b.timestamp, b.usd, b.source, fx.rate, fx.source
+                FROM price_history_backfill b
+                LEFT JOIN price_history_backfill_fx fx
+                  ON b.period = '1d' AND fx.trade_date = substr(b.timestamp, 1, 10)
+                WHERE b.period = ? AND b.timestamp >= ? AND b.timestamp <= ?
+                ORDER BY b.timestamp
             """, ("1d" if daily else "5m", cutoff.isoformat(timespec="seconds"),
                   now.isoformat(timespec="seconds"))).fetchall()
 
         imported = {}
-        for timestamp, usd, source in rows:
+        for timestamp, usd, source, rate, fx_source in rows:
             # The provider's timestamp is the end of the five-minute bar.
             bar_start = parse_iso_datetime(timestamp) - timedelta(seconds=1) if not daily else None
             bucket = timestamp if daily else self._bucket_timestamp(bar_start.isoformat(), bucket_seconds)
@@ -463,8 +485,8 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
             chart_time = bucket if resolution_seconds >= 300 else timestamp
             imported[bucket] = {
                 "timestamp": chart_time, "time": chart_time[11:19],
-                "usd": usd, "rmb": None, "rate": None, "backfilled": True,
-                "source": source,
+                "usd": usd, "rmb": round(usd * rate / TROY_OUNCE_GRAMS, 2) if rate else None,
+                "rate": rate, "backfilled": True, "source": source, "fx_source": fx_source,
             }
 
         return sorted([*items, *imported.values()], key=lambda item: item["timestamp"])[-limit:]
@@ -715,6 +737,8 @@ class PriceHistoryStore(PriceHistoryMaintenanceMixin):
             state["backfill"] = {
                 "count": len(backfilled),
                 "source": "、".join(sorted({item["source"] for item in backfilled})),
+                "rmb_count": sum(item["rmb"] is not None for item in backfilled),
+                "fx_source": "、".join(sorted({item["fx_source"] for item in backfilled if item["fx_source"]})),
             }
         return state
 

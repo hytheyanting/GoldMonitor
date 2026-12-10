@@ -94,7 +94,25 @@ def test_chart_socket_exposes_the_external_price_source(monkeypatch, tmp_path):
         state = next(event["args"][0] for event in client.get_received()
                      if event["name"] == "price_history_updated")
         assert state["resolution"] == "1d"
-        assert state["backfill"] == {"count": 1, "source": "东方财富 XAU/USD 现货"}
+        assert state["backfill"]["source"] == "东方财富 XAU/USD 现货"
+        assert state["backfill"]["count"] == 1
         assert state["items"][0]["usd"] == 4000
     finally:
         client.disconnect()
+
+
+def test_annual_rmb_backfill_uses_only_same_day_fx(tmp_path):
+    store = PriceHistoryStore(tmp_path / "prices.json")
+    store.save_backfill("1d", [
+        ("2025-12-11T00:00:00", 4200),
+        ("2025-12-12T00:00:00", 4250),
+    ], source="新浪 XAU/USD 现货")
+    store.save_backfill_fx([("2025-12-11", 7.05, "新浪 USD/CNY")])
+    chart = store.build_state(
+        [], minutes=525600, limit=366, chart=True, now=datetime(2026, 12, 10, 9, 0)
+    )
+    assert [p["rmb"] for p in chart["items"]] == [round(4200 * 7.05 / 31.1035, 2), None]
+    assert chart["items"][0]["rate"] == 7.05
+    assert chart["backfill"]["fx_source"] == "新浪 USD/CNY"
+    assert chart["backfill"]["rmb_count"] == 1
+    assert store.load_from_db() == []

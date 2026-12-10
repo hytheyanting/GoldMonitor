@@ -222,7 +222,6 @@ function switchChartPeriod(period) {
   document.querySelectorAll('.chart-tg').forEach(b => b.classList.remove('active'));
   const active = document.querySelector(`.chart-tg[data-period="${period}"]`);
   if (active) active.classList.add('active');
-  if (period === '1y' && currentMode !== 'usd') switchMode('usd');
   updateChartTitle();
   requestChartHistory(period);
   switchChartData();
@@ -235,9 +234,17 @@ function switchChartData() {
   if (backfillNote) {
     const backfill = chartHistoryState.period === chartPeriod ? chartHistoryState.backfill : null;
     backfillNote.hidden = !backfill || !backfill.count;
-    backfillNote.textContent = !backfillNote.hidden
-      ? (isUsd ? '缺失时段由 ' + backfill.source + ' 历史报价补录' : '补录时段仅有美元现货报价，可切换至美元查看')
-      : '';
+    if (backfillNote.hidden) {
+      backfillNote.textContent = '';
+    } else if (isUsd) {
+      backfillNote.textContent = '缺失时段由 ' + backfill.source + ' 历史报价补录';
+    } else if (backfill.rmb_count) {
+      const missing = backfill.count - backfill.rmb_count;
+      backfillNote.textContent = '补录克价按现货金价和同日 ' + backfill.fx_source + ' 汇率折算'
+        + (missing ? '，' + missing + ' 个日期缺少汇率' : '');
+    } else {
+      backfillNote.textContent = '补录时段暂无同期汇率，可切换至美元查看';
+    }
   }
   let labels, prices;
 

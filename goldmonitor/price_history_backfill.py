@@ -1,6 +1,6 @@
 import json
 import math
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import requests
@@ -12,6 +12,8 @@ SOURCE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 SINA_HISTORY_URL = (
     "https://stock2.finance.sina.com.cn/futures/api/jsonp.php/var%20gold=/GlobalFuturesService."
 )
+SINA_FX_URL = "https://vip.stock.finance.sina.com.cn/forex/api/jsonp.php/var%20fx=/NewForexService.getDayKLine"
+FRANKFURTER_URL = "https://api.frankfurter.dev/v1"
 SOURCE_TIMEZONE = ZoneInfo("Asia/Shanghai")
 PERIODS = {"5m": (5, 7, 2400), "1d": (101, 365, 370)}
 
@@ -112,3 +114,67 @@ def download_history(period, now):
     except (requests.RequestException, ValueError):
         source, fetch = providers[1]
         return source, fetch(period, now)
+
+
+def fetch_sina_daily_fx(start, end, *, get=requests.get):
+    response = get(
+        SINA_FX_URL,
+        params={"symbol": "fx_susdcny", "num": 400},
+        headers={"Referer": "https://finance.sina.com.cn/"},
+        timeout=8,
+    )
+    response.raise_for_status()
+    data = json.loads(response.text.partition("var fx=(")[2].rpartition(");")[0])
+    if not isinstance(data, str):
+        raise ValueError("新浪历史汇率返回格式异常")
+    return _valid_fx_rates(
+        ((row[0], row[4]) for entry in data.split("|") if len(row := entry.split(",")) >= 5),
+        start, end,
+    )
+
+
+def fetch_frankfurter_daily_fx(start, end, *, get=requests.get):
+    response = get(
+        f"{FRANKFURTER_URL}/{start.isoformat()}..{end.isoformat()}",
+        params={"base": "USD", "symbols": "CNY"},
+        timeout=8,
+    )
+    response.raise_for_status()
+    data = response.json()
+    if not isinstance(data, dict) or data.get("base") != "USD" or not isinstance(data.get("rates"), dict):
+        raise ValueError("Frankfurter 历史汇率返回格式异常")
+    return _valid_fx_rates(
+        ((day, row.get("CNY")) for day, row in data["rates"].items() if isinstance(row, dict)),
+        start, end,
+    )
+
+
+def _valid_fx_rates(values, start, end):
+    rates = {}
+    for day, value in values:
+        try:
+            trading_date = date.fromisoformat(day)
+            rate = float(value)
+        except (TypeError, ValueError):
+            continue
+        if start <= trading_date <= end and math.isfinite(rate) and rate > 0:
+            rates[trading_date.isoformat()] = rate
+    return rates
+
+
+def download_fx_history(now):
+    today = now.astimezone(SOURCE_TIMEZONE).date()
+    start, end = today - timedelta(days=365), today - timedelta(days=1)
+    rates = {}
+    for source, fetch in (
+        ("新浪 USD/CNY", fetch_sina_daily_fx),
+        ("Frankfurter USD/CNY", fetch_frankfurter_daily_fx),
+    ):
+        try:
+            for day, rate in fetch(start, end).items():
+                rates.setdefault(day, (day, rate, source))
+        except (requests.RequestException, ValueError):
+            continue
+    if not rates:
+        raise ValueError("没有获取到可用的历史美元兑人民币汇率")
+    return sorted(rates.values())
